@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<title>Dashboard giám sát</title>
+<style>
+  body { font-family: "Segoe UI", sans-serif; background: #0f172a; color: #e2e8f0; margin: 0; padding: 24px; }
+  h1 { margin: 0 0 4px; font-size: 22px; }
+  #trangthai { color: #94a3b8; margin: 0 0 20px; }
+  #ds { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }
+  .may { background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 16px; }
+  .may.matsong { opacity: .5; border-color: #ef4444; }
+  .ten { font-weight: 600; font-size: 17px; margin-bottom: 12px; }
+  .dong { margin: 10px 0; }
+  .nhan { display: flex; justify-content: space-between; font-size: 14px; margin-bottom: 4px; }
+  .thanh { height: 10px; background: #334155; border-radius: 5px; overflow: hidden; }
+  .thanh div { height: 100%; transition: width .4s; }
+  .ghichu { font-size: 12px; color: #94a3b8; margin-top: 10px; }
+</style>
+</head>
+<body>
+  <h1>📡 Bảng giám sát máy chủ</h1>
+  <p id="trangthai">Đang kết nối tới Hub…</p>
+  <div id="ds"></div>
+
+<script>
+  const HUB = "ws://localhost:8765/dashboard";
+  const MAT_SONG_SAU = 10;   // quá 10 giây không có phiếu mới -> coi như máy mất tín hiệu
+  const mayTinh = {};        // agent_id -> phiếu mới nhất
+
+  function mau(phanTram) {   // xanh < 60% < vàng < 85% < đỏ
+    return phanTram < 60 ? "#22c55e" : phanTram < 85 ? "#eab308" : "#ef4444";
+  }
+
+  function thanh(nhan, giaTri) {
+    return `<div class="dong">
+      <div class="nhan"><span>${nhan}</span><b>${giaTri}%</b></div>
+      <div class="thanh"><div style="width:${giaTri}%;background:${mau(giaTri)}"></div></div>
+    </div>`;
+  }
+
+  function veLai() {
+    const bayGio = Date.now() / 1000;
+    document.getElementById("ds").innerHTML = Object.values(mayTinh).map(p => {
+      const cachDay = Math.round(bayGio - p.ts);
+      const matSong = cachDay > MAT_SONG_SAU;
+      return `<div class="may ${matSong ? "matsong" : ""}">
+        <div class="ten">${matSong ? "🔴" : "🟢"} ${p.agent_id}</div>
+        ${thanh("CPU", p.cpu)}
+        ${thanh("RAM", p.ram)}
+        <div class="ghichu">${matSong ? "Mất tín hiệu — " : "Cập nhật "}${cachDay} giây trước</div>
+      </div>`;
+    }).join("") || "<p>Chưa có máy nào gửi số liệu…</p>";
+  }
+
+  function ketNoi() {
+    const ws = new WebSocket(HUB);                       // gọi điện tới Hub
+    ws.onopen = () => {
+      document.getElementById("trangthai").textContent = "🟢 Đã kết nối Hub — số liệu cập nhật realtime";
+    };
+    ws.onmessage = (suKien) => {                         // Hub gửi phiếu tới
+      const phieu = JSON.parse(suKien.data);
+      mayTinh[phieu.agent_id] = phieu;
+      veLai();
+    };
+    ws.onclose = () => {                                 // mất kết nối -> 2 giây sau gọi lại
+      document.getElementById("trangthai").textContent = "🔴 Mất kết nối Hub — đang thử lại…";
+      setTimeout(ketNoi, 2000);
+    };
+  }
+
+  ketNoi();
+  setInterval(veLai, 1000);   // mỗi giây vẽ lại để cập nhật "x giây trước" / phát hiện mất tín hiệu
+</script>
+</body>
+</html>
