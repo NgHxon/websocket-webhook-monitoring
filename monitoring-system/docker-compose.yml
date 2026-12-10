@@ -1,0 +1,39 @@
+# Hệ thống giám sát đa kênh
+#
+#   Khởi động:  docker compose up --build
+#   Dừng:       docker compose down
+#   Dashboard:  http://localhost:8080
+#
+# Agent chạy trực tiếp trên từng máy cần giám sát (python agent.py, trỏ HUB_URL tới máy chạy Hub).
+# Profile "demo" bật thêm một agent trong Docker (đo máy ảo Docker, chỉ dùng để thử nghiệm):
+#   docker compose --profile demo up --build
+
+name: giam-sat-da-kenh
+
+services:
+  hub:
+    build: ./hub
+    ports:
+      - "8765:8765"
+    env_file:                  # token Zalo / mật khẩu Gmail, không đóng gói vào image
+      - path: ./hub/.env
+        required: false
+    restart: unless-stopped
+
+  agent:
+    build: ./agent
+    profiles: ["demo"]
+    environment:
+      HUB_URL: ws://hub:8765/agent   # gọi Hub qua tên service trong mạng nội bộ của Compose
+      AGENT_ID: agent-docker
+    depends_on:
+      - hub
+    restart: unless-stopped
+
+  dashboard:
+    image: nginx:alpine
+    ports:
+      - "8080:80"
+    volumes:
+      - ./dashboard:/usr/share/nginx/html:ro
+    restart: unless-stopped

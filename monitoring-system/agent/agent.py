@@ -1,57 +1,66 @@
 """
-agent.py — Bước 5-6 tuần 2: đo CPU/RAM, gửi tới Hub qua WebSocket, và TỰ KẾT NỐI LẠI khi mất kết nối.
+agent.py — Thu thập CPU, RAM, ổ đĩa của máy và gửi về Hub qua WebSocket mỗi 2 giây.
+Tự kết nối lại (exponential backoff) khi mất kết nối tới Hub.
+
+Biến môi trường:
+    HUB_URL   địa chỉ Hub      (mặc định ws://localhost:8765/agent)
+    AGENT_ID  tên máy hiển thị (mặc định: tên máy tính)
+    DISK_PATH ổ đĩa cần đo      (mặc định ổ C trên Windows, / trên Linux)
 
 Chạy:  python agent.py
 Dừng:  Ctrl+C
 """
 import asyncio
 import json
+import os
 import socket
 import time
 
 import psutil
 import websockets
 
-HUB_URL = "ws://localhost:8765/agent"  # địa chỉ "cửa" của Hub
-AGENT_ID = socket.gethostname()   # tên máy, để Hub biết số liệu của máy nào
-INTERVAL = 2                      # gửi mỗi 2 giây
-MAX_WAIT = 30                     # chờ tối đa 30 giây giữa 2 lần thử kết nối lại
+HUB_URL = os.getenv("HUB_URL", "ws://localhost:8765/agent")
+AGENT_ID = os.getenv("AGENT_ID", socket.gethostname())
+DISK_PATH = os.getenv("DISK_PATH", "C:\\" if os.name == "nt" else "/")
+INTERVAL = 2      # chu kỳ gửi (giây)
+MAX_WAIT = 30     # thời gian chờ tối đa giữa 2 lần kết nối lại (giây)
 
 
 def do_so_lieu():
-    """Đo máy và điền vào "tờ phiếu"."""
+    """Đo tài nguyên máy, trả về bản tin loại "metrics"."""
     return {
         "type": "metrics",
         "agent_id": AGENT_ID,
         "ts": int(time.time()),
-        "cpu": psutil.cpu_percent(interval=None),  # % CPU kể từ lần đo trước
+        "cpu": psutil.cpu_percent(interval=None),
         "ram": psutil.virtual_memory().percent,
+        "disk": psutil.disk_usage(DISK_PATH).percent,
     }
 
 
 async def gui_lien_tuc(ws):
-    """Gửi phiếu mỗi 2 giây cho tới khi đường dây bị đứt."""
+    """Gửi số liệu định kỳ cho tới khi kết nối bị đóng."""
     while True:
         await asyncio.sleep(INTERVAL)
-        phieu = do_so_lieu()
-        await ws.send(json.dumps(phieu))
-        print("Đã gửi:", phieu)
+        ban_tin = do_so_lieu()
+        await ws.send(json.dumps(ban_tin))
+        print("Đã gửi:", ban_tin)
 
 
 async def main():
-    psutil.cpu_percent(interval=None)  # lần đo đầu luôn ra 0 -> "mồi" trước một lần
-    cho = 1                            # thời gian chờ trước khi gọi lại (giây)
+    psutil.cpu_percent(interval=None)  # lần gọi đầu tiên luôn trả về 0, gọi trước để khởi tạo
+    cho = 1                            # thời gian chờ trước lần kết nối lại (giây)
 
-    while True:                        # vòng lặp ngoài: mất kết nối thì quay lại đây gọi tiếp
+    while True:
         try:
             async with websockets.connect(HUB_URL) as ws:
                 print(f"Đã kết nối tới Hub {HUB_URL} — tên máy: {AGENT_ID}")
-                cho = 1                # kết nối lại được -> reset thời gian chờ
+                cho = 1
                 await gui_lien_tuc(ws)
         except (OSError, asyncio.TimeoutError, websockets.ConnectionClosed):
             print(f"Mất kết nối tới Hub, thử lại sau {cho} giây...")
             await asyncio.sleep(cho)
-            cho = min(cho * 2, MAX_WAIT)   # 1 -> 2 -> 4 -> 8 -> 16 -> 30 -> 30...
+            cho = min(cho * 2, MAX_WAIT)   # exponential backoff: 1, 2, 4, 8, 16, 30 giây
 
 
 if __name__ == "__main__":

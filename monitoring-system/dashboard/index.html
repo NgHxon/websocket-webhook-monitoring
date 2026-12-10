@@ -6,71 +6,175 @@
 <style>
   body { font-family: "Segoe UI", sans-serif; background: #0f172a; color: #e2e8f0; margin: 0; padding: 24px; }
   h1 { margin: 0 0 4px; font-size: 22px; }
+  h2 { font-size: 15px; color: #94a3b8; font-weight: 600; margin: 0 0 10px; text-transform: uppercase; letter-spacing: .05em; }
   #trangthai { color: #94a3b8; margin: 0 0 20px; }
-  #ds { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }
-  .may { background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 16px; }
-  .may.matsong { opacity: .5; border-color: #ef4444; }
-  .ten { font-weight: 600; font-size: 17px; margin-bottom: 12px; }
-  .dong { margin: 10px 0; }
+  .bocuc { display: grid; grid-template-columns: 1fr 340px; gap: 20px; align-items: start; }
+  @media (max-width: 900px) { .bocuc { grid-template-columns: 1fr; } }
+
+  /* ---- Thẻ máy ---- */
+  #ds { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; }
+  .may { background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 16px; transition: border-color .3s; }
+  .may.matsong { opacity: .5; }
+  .may.baodong { border: 2px solid #ef4444; box-shadow: 0 0 0 4px rgba(239,68,68,.15); }
+  .dau { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+  .ten { font-weight: 600; font-size: 17px; }
+  .nhanbaodong { margin-left: auto; background: #ef4444; color: #fff; font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 99px; }
+  .dong { margin: 8px 0; }
   .nhan { display: flex; justify-content: space-between; font-size: 14px; margin-bottom: 4px; }
-  .thanh { height: 10px; background: #334155; border-radius: 5px; overflow: hidden; }
+  .thanh { height: 8px; background: #334155; border-radius: 4px; overflow: hidden; }
   .thanh div { height: 100%; transition: width .4s; }
-  .ghichu { font-size: 12px; color: #94a3b8; margin-top: 10px; }
+  canvas { width: 100%; height: 90px; margin-top: 10px; background: #0f172a; border-radius: 8px; display: block; }
+  .chuthich { display: flex; gap: 14px; font-size: 12px; color: #94a3b8; margin-top: 6px; }
+  .chuthich i { display: inline-block; width: 12px; height: 3px; margin-right: 5px; vertical-align: middle; }
+  .ghichu { font-size: 12px; color: #94a3b8; margin-top: 6px; }
+
+  /* ---- Khung cảnh báo ---- */
+  #khungcanhbao { background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 16px; position: sticky; top: 16px; }
+  #dscanhbao { list-style: none; margin: 0; padding: 0; max-height: 70vh; overflow: auto; }
+  #dscanhbao li { padding: 10px 12px; border-radius: 8px; margin-bottom: 8px; font-size: 14px; line-height: 1.4; }
+  #dscanhbao li.firing { background: rgba(239,68,68,.15); border-left: 4px solid #ef4444; }
+  #dscanhbao li.resolved { background: rgba(34,197,94,.12); border-left: 4px solid #22c55e; }
+  #dscanhbao li .gio { display: block; font-size: 12px; color: #94a3b8; margin-top: 2px; }
+  #dscanhbao li.moi { animation: nhapnhay 1.2s ease-out; }
+  @keyframes nhapnhay { from { transform: scale(1.04); box-shadow: 0 0 0 6px rgba(239,68,68,.35); } to { transform: none; box-shadow: none; } }
+  .trong { color: #64748b; font-size: 14px; }
 </style>
 </head>
 <body>
   <h1>📡 Bảng giám sát máy chủ</h1>
   <p id="trangthai">Đang kết nối tới Hub…</p>
-  <div id="ds"></div>
+
+  <div class="bocuc">
+    <section>
+      <h2>Các máy đang giám sát</h2>
+      <div id="ds"></div>
+    </section>
+    <aside id="khungcanhbao">
+      <h2>🔔 Cảnh báo gần đây</h2>
+      <ul id="dscanhbao"><li class="trong">Chưa có cảnh báo nào</li></ul>
+    </aside>
+  </div>
 
 <script>
-  const HUB = "ws://localhost:8765/dashboard";
-  const MAT_SONG_SAU = 10;   // quá 10 giây không có phiếu mới -> coi như máy mất tín hiệu
-  const mayTinh = {};        // agent_id -> phiếu mới nhất
+  const HUB = `ws://${location.hostname || "localhost"}:8765/dashboard`;  // Hub chạy cùng máy với web server
+  const MAT_SONG_SAU = 10;     // số giây không có số liệu mới thì hiển thị "mất tín hiệu"
+  const SO_DIEM = 60;          // số điểm trên biểu đồ (~2 phút)
+  const NGUONG_CPU = 80;       // ngưỡng CPU hiển thị trên biểu đồ (trùng với Hub)
 
-  function mau(phanTram) {   // xanh < 60% < vàng < 85% < đỏ
-    return phanTram < 60 ? "#22c55e" : phanTram < 85 ? "#eab308" : "#ef4444";
+  const mayTinh = {};          // agent_id -> { cuoi: bản tin mới nhất, lichSu: [...] }
+  const canhBao = [];          // cảnh báo, mới nhất ở đầu
+  const dangBaoDong = {};      // agent_id -> Set các loại cảnh báo đang FIRING
+
+  const gio = (ts) => new Date(ts * 1000).toLocaleTimeString("vi-VN");
+  const mau = (p) => p < 60 ? "#22c55e" : p < 85 ? "#eab308" : "#ef4444";
+
+  // ---------- Nhận dữ liệu ----------
+  function themSoLieu(p) {
+    const may = mayTinh[p.agent_id] || (mayTinh[p.agent_id] = { lichSu: [] });
+    may.cuoi = p;
+    may.lichSu.push(p);
+    if (may.lichSu.length > SO_DIEM) may.lichSu.shift();
   }
 
+  function themCanhBao(cb, laMoi) {
+    canhBao.unshift(cb);
+    if (canhBao.length > 20) canhBao.pop();
+    const loai = cb.kind || "cpu";
+    const tap = dangBaoDong[cb.agent_id] || (dangBaoDong[cb.agent_id] = new Set());
+    if (cb.status === "firing") tap.add(loai); else tap.delete(loai);
+    veCanhBao(laMoi);
+  }
+
+  // ---------- Vẽ ----------
   function thanh(nhan, giaTri) {
     return `<div class="dong">
-      <div class="nhan"><span>${nhan}</span><b>${giaTri}%</b></div>
+      <div class="nhan"><span>${nhan}</span><b>${Math.round(giaTri * 10) / 10}%</b></div>
       <div class="thanh"><div style="width:${giaTri}%;background:${mau(giaTri)}"></div></div>
     </div>`;
   }
 
-  function veLai() {
-    const bayGio = Date.now() / 1000;
-    document.getElementById("ds").innerHTML = Object.values(mayTinh).map(p => {
-      const cachDay = Math.round(bayGio - p.ts);
-      const matSong = cachDay > MAT_SONG_SAU;
-      return `<div class="may ${matSong ? "matsong" : ""}">
-        <div class="ten">${matSong ? "🔴" : "🟢"} ${p.agent_id}</div>
-        ${thanh("CPU", p.cpu)}
-        ${thanh("RAM", p.ram)}
-        <div class="ghichu">${matSong ? "Mất tín hiệu — " : "Cập nhật "}${cachDay} giây trước</div>
-      </div>`;
-    }).join("") || "<p>Chưa có máy nào gửi số liệu…</p>";
+  function veBieuDo(canvas, lichSu) {
+    const tile = window.devicePixelRatio || 1;
+    const w = canvas.clientWidth * tile, h = canvas.clientHeight * tile;
+    canvas.width = w; canvas.height = h;
+    const ctx = canvas.getContext("2d");
+    const y = (v) => h - (v / 100) * (h - 8) - 4;
+    const x = (i) => (i / (SO_DIEM - 1)) * w;
+
+    // đường ngưỡng CPU (nét đứt)
+    ctx.setLineDash([6 * tile, 6 * tile]); ctx.strokeStyle = "rgba(239,68,68,.6)"; ctx.lineWidth = 1 * tile;
+    ctx.beginPath(); ctx.moveTo(0, y(NGUONG_CPU)); ctx.lineTo(w, y(NGUONG_CPU)); ctx.stroke();
+    ctx.setLineDash([]);
+
+    // căn phải: điểm mới nhất luôn ở mép phải biểu đồ
+    const lech = SO_DIEM - lichSu.length;
+    for (const [truong, mauNet] of [["ram", "#a78bfa"], ["cpu", "#38bdf8"]]) {
+      ctx.strokeStyle = mauNet; ctx.lineWidth = 2 * tile; ctx.beginPath();
+      lichSu.forEach((p, i) => (i ? ctx.lineTo : ctx.moveTo).call(ctx, x(i + lech), y(p[truong])));
+      ctx.stroke();
+    }
   }
 
+  function veMay() {
+    const bayGio = Date.now() / 1000;
+    const danhSach = Object.values(mayTinh);
+    const hop = document.getElementById("ds");
+    if (!danhSach.length) { hop.innerHTML = '<p class="trong">Chưa có máy nào gửi số liệu…</p>'; return; }
+
+    hop.innerHTML = danhSach.map(({ cuoi: p }) => {
+      const cachDay = Math.round(bayGio - (p.nhan_luc ?? p.ts));   // ưu tiên thời điểm theo đồng hồ Hub
+      const loaiBao = dangBaoDong[p.agent_id] || new Set();
+      const matKetNoi = loaiBao.has("offline");
+      const matSong = matKetNoi || cachDay > MAT_SONG_SAU;
+      const baoDong = loaiBao.size > 0;
+      return `<div class="may ${matSong ? "matsong" : ""} ${baoDong ? "baodong" : ""}">
+        <div class="dau"><span>${matSong ? "🔴" : "🟢"}</span><span class="ten">${p.agent_id}</span>
+          ${baoDong ? `<span class="nhanbaodong">${matKetNoi ? "MẤT KẾT NỐI" : "ĐANG BÁO ĐỘNG"}</span>` : ""}</div>
+        ${thanh("CPU", p.cpu)}
+        ${thanh("RAM", p.ram)}
+        ${p.disk != null ? thanh("Ổ đĩa", p.disk) : ""}
+        <canvas data-may="${p.agent_id}"></canvas>
+        <div class="chuthich"><span><i style="background:#38bdf8"></i>CPU</span><span><i style="background:#a78bfa"></i>RAM</span>
+          <span><i style="background:#ef4444"></i>Ngưỡng ${NGUONG_CPU}%</span></div>
+        <div class="ghichu">${matSong ? "Mất tín hiệu — " : "Cập nhật "}${cachDay} giây trước</div>
+      </div>`;
+    }).join("");
+
+    hop.querySelectorAll("canvas").forEach((c) => veBieuDo(c, mayTinh[c.dataset.may].lichSu));
+  }
+
+  function veCanhBao(laMoi) {
+    const ds = document.getElementById("dscanhbao");
+    if (!canhBao.length) { ds.innerHTML = '<li class="trong">Chưa có cảnh báo nào</li>'; return; }
+    ds.innerHTML = canhBao.map((cb, i) =>
+      `<li class="${cb.status} ${laMoi && i === 0 ? "moi" : ""}">${cb.message}<span class="gio">${gio(cb.ts)}</span></li>`
+    ).join("");
+  }
+
+  // ---------- Kết nối WebSocket ----------
+  let dangTaiLichSu = true;   // không tạo hiệu ứng cho cảnh báo cũ khi mới kết nối
+
   function ketNoi() {
-    const ws = new WebSocket(HUB);                       // gọi điện tới Hub
+    const ws = new WebSocket(HUB);
     ws.onopen = () => {
       document.getElementById("trangthai").textContent = "🟢 Đã kết nối Hub — số liệu cập nhật realtime";
+      dangTaiLichSu = true;
+      setTimeout(() => (dangTaiLichSu = false), 1000);
     };
-    ws.onmessage = (suKien) => {                         // Hub gửi phiếu tới
-      const phieu = JSON.parse(suKien.data);
-      mayTinh[phieu.agent_id] = phieu;
-      veLai();
+    ws.onmessage = (suKien) => {
+      const tin = JSON.parse(suKien.data);
+      if (tin.type === "alert") themCanhBao(tin, !dangTaiLichSu);
+      else if (tin.type === "metrics") themSoLieu(tin);
     };
-    ws.onclose = () => {                                 // mất kết nối -> 2 giây sau gọi lại
+    ws.onclose = () => {
       document.getElementById("trangthai").textContent = "🔴 Mất kết nối Hub — đang thử lại…";
       setTimeout(ketNoi, 2000);
     };
   }
 
   ketNoi();
-  setInterval(veLai, 1000);   // mỗi giây vẽ lại để cập nhật "x giây trước" / phát hiện mất tín hiệu
+  setInterval(veMay, 1000);
+  window.addEventListener("resize", veMay);
 </script>
 </body>
 </html>
