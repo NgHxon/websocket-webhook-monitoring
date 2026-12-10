@@ -2,7 +2,6 @@
 email_kenh.py — Kênh thông báo Email qua SMTP của Gmail (smtp.gmail.com:465, SSL).
 
 Cấu hình trong file .env: GMAIL_USER, GMAIL_APP_PASSWORD, EMAIL_TO.
-GMAIL_APP_PASSWORD là mật khẩu ứng dụng 16 ký tự của Google (yêu cầu bật xác minh 2 bước).
 """
 import os
 import smtplib
