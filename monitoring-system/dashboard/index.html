@@ -12,7 +12,7 @@
   @media (max-width: 900px) { .bocuc { grid-template-columns: 1fr; } }
 
   /* ---- Thẻ máy ---- */
-  #ds { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; }
+  #ds { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; }
   .may { background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 16px; transition: border-color .3s; }
   .may.matsong { opacity: .5; }
   .may.baodong { border: 2px solid #ef4444; box-shadow: 0 0 0 4px rgba(239,68,68,.15); }
@@ -23,6 +23,22 @@
   .nhan { display: flex; justify-content: space-between; font-size: 14px; margin-bottom: 4px; }
   .thanh { height: 8px; background: #334155; border-radius: 4px; overflow: hidden; }
   .thanh div { height: 100%; transition: width .4s; }
+
+  /* ---- Khối dịch vụ Web Server ---- */
+  .webbox { margin-top: 12px; padding: 10px 12px; border-radius: 9px; background: #0f172a; border: 1px solid #334155; transition: border-color .3s, box-shadow .3s; }
+  .webbox.co-truy-cap { border-color: #38bdf8; box-shadow: 0 0 0 3px rgba(56,189,248,.18); }
+  .webbox.loi { border-color: #ef4444; background: rgba(239,68,68,.08); }
+  .web-dau { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 13px; }
+  .web-ten a { color: #38bdf8; text-decoration: none; font-weight: 600; }
+  .web-ten a:hover { text-decoration: underline; }
+  .web-tt { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 99px; }
+  .web-tt.ok { background: rgba(34,197,94,.18); color: #4ade80; }
+  .web-tt.err { background: rgba(239,68,68,.22); color: #fca5a5; }
+  .web-luoi { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; font-size: 12.5px; color: #cbd5e1; }
+  .web-cuoi { grid-column: 1 / -1; color: #94a3b8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .web-cuoi code { color: #e2e8f0; background: #1e293b; padding: 1px 6px; border-radius: 4px; font-family: Consolas, monospace; }
+  .tang-moi { display: inline-block; margin-left: 5px; background: #0284c7; color: #fff; font-size: 10.5px; font-weight: 700; padding: 1px 6px; border-radius: 99px; }
+
   canvas { width: 100%; height: 90px; margin-top: 10px; background: #0f172a; border-radius: 8px; display: block; }
   .chuthich { display: flex; gap: 14px; font-size: 12px; color: #94a3b8; margin-top: 6px; }
   .chuthich i { display: inline-block; width: 12px; height: 3px; margin-right: 5px; vertical-align: middle; }
@@ -41,7 +57,7 @@
 </style>
 </head>
 <body>
-  <h1>📡 Bảng giám sát máy chủ</h1>
+  <h1>📡 Bảng giám sát máy chủ & dịch vụ</h1>
   <p id="trangthai">Đang kết nối tới Hub…</p>
 
   <div class="bocuc">
@@ -56,21 +72,32 @@
   </div>
 
 <script>
-  const HUB = `ws://${location.hostname || "localhost"}:8765/dashboard`;  // Hub chạy cùng máy với web server
+  const HOST_HIEN_TAI = location.hostname || "localhost";
+  const HUB = `ws://${HOST_HIEN_TAI}:8765/dashboard`;
   const MAT_SONG_SAU = 10;     // số giây không có số liệu mới thì hiển thị "mất tín hiệu"
   const SO_DIEM = 60;          // số điểm trên biểu đồ (~2 phút)
   const NGUONG_CPU = 80;       // ngưỡng CPU hiển thị trên biểu đồ (trùng với Hub)
 
-  const mayTinh = {};          // agent_id -> { cuoi: bản tin mới nhất, lichSu: [...] }
+  const mayTinh = {};          // agent_id -> { cuoi, lichSu, luotTruoc, tangThem, sangDen }
   const canhBao = [];          // cảnh báo, mới nhất ở đầu
   const dangBaoDong = {};      // agent_id -> Set các loại cảnh báo đang FIRING
 
   const gio = (ts) => new Date(ts * 1000).toLocaleTimeString("vi-VN");
   const mau = (p) => p < 60 ? "#22c55e" : p < 85 ? "#eab308" : "#ef4444";
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 
   // ---------- Nhận dữ liệu ----------
   function themSoLieu(p) {
-    const may = mayTinh[p.agent_id] || (mayTinh[p.agent_id] = { lichSu: [] });
+    const may = mayTinh[p.agent_id] || (mayTinh[p.agent_id] = { lichSu: [], luotTruoc: null, tangThem: 0, sangDen: 0 });
+    if (!dangTaiLichSu && p.web && typeof p.web.requests === "number") {
+      if (may.luotTruoc !== null && p.web.requests > may.luotTruoc) {
+        may.tangThem = p.web.requests - may.luotTruoc;
+        may.sangDen = Date.now() + 4000;
+      }
+      may.luotTruoc = p.web.requests;
+    } else if (p.web && typeof p.web.requests === "number") {
+      may.luotTruoc = p.web.requests;
+    }
     may.cuoi = p;
     may.lichSu.push(p);
     if (may.lichSu.length > SO_DIEM) may.lichSu.shift();
@@ -90,6 +117,31 @@
     return `<div class="dong">
       <div class="nhan"><span>${nhan}</span><b>${Math.round(giaTri * 10) / 10}%</b></div>
       <div class="thanh"><div style="width:${giaTri}%;background:${mau(giaTri)}"></div></div>
+    </div>`;
+  }
+
+  function khoiWeb(may, w) {
+    if (!w) return "";
+    const coTruyCapMoi = Date.now() < may.sangDen;
+    const linkWeb = `http://${HOST_HIEN_TAI}:8000`;
+    const nhanTrangThai = w.up
+      ? `<span class="web-tt ok">ONLINE · HTTP ${w.code || 200}${w.latency_ms != null ? ` (${w.latency_ms} ms)` : ""}</span>`
+      : `<span class="web-tt err">${w.code ? `LỖI HTTP ${w.code}` : "NGỪNG PHẢN HỒI"}</span>`;
+
+    const coThongKe = typeof w.requests === "number";
+    const luotMoiHtml = coTruyCapMoi && may.tangThem > 0 ? `<span class="tang-moi">+${may.tangThem} mới</span>` : "";
+    const chiTiet = coThongKe ? `<div class="web-luoi">
+        <div>Lượt truy cập: <b>${w.requests}</b>${luotMoiHtml}</div>
+        <div>Lỗi 5xx: <b style="color:${w.errors > 0 ? '#f87171' : '#cbd5e1'}">${w.errors || 0}</b></div>
+        <div class="web-cuoi">Vừa truy cập: <code>${esc(w.last_req || "Chưa có")}</code>${w.last_ts ? ` · ${gio(w.last_ts)}` : ""}</div>
+      </div>` : "";
+
+    return `<div class="webbox ${!w.up ? "loi" : coTruyCapMoi ? "co-truy-cap" : ""}">
+      <div class="web-dau">
+        <span class="web-ten">🌐 <a href="${linkWeb}" target="_blank" rel="noopener">Web Server (:8000)</a></span>
+        ${nhanTrangThai}
+      </div>
+      ${chiTiet}
     </div>`;
   }
 
@@ -121,19 +173,23 @@
     const hop = document.getElementById("ds");
     if (!danhSach.length) { hop.innerHTML = '<p class="trong">Chưa có máy nào gửi số liệu…</p>'; return; }
 
-    hop.innerHTML = danhSach.map(({ cuoi: p }) => {
+    hop.innerHTML = danhSach.map((may) => {
+      const p = may.cuoi;
       const cachDay = Math.round(bayGio - (p.nhan_luc ?? p.ts));   // ưu tiên thời điểm theo đồng hồ Hub
       const loaiBao = dangBaoDong[p.agent_id] || new Set();
       const matKetNoi = loaiBao.has("offline");
+      const loiWeb = loaiBao.has("web");
       const matSong = matKetNoi || cachDay > MAT_SONG_SAU;
       const baoDong = loaiBao.size > 0;
+      const nhanDo = matKetNoi ? "MẤT KẾT NỐI" : loiWeb && loaiBao.size === 1 ? "LỖI WEB SERVER" : "ĐANG BÁO ĐỘNG";
       return `<div class="may ${matSong ? "matsong" : ""} ${baoDong ? "baodong" : ""}">
-        <div class="dau"><span>${matSong ? "🔴" : "🟢"}</span><span class="ten">${p.agent_id}</span>
-          ${baoDong ? `<span class="nhanbaodong">${matKetNoi ? "MẤT KẾT NỐI" : "ĐANG BÁO ĐỘNG"}</span>` : ""}</div>
+        <div class="dau"><span>${matSong ? "🔴" : "🟢"}</span><span class="ten">${esc(p.agent_id)}</span>
+          ${baoDong ? `<span class="nhanbaodong">${nhanDo}</span>` : ""}</div>
         ${thanh("CPU", p.cpu)}
         ${thanh("RAM", p.ram)}
         ${p.disk != null ? thanh("Ổ đĩa", p.disk) : ""}
-        <canvas data-may="${p.agent_id}"></canvas>
+        ${khoiWeb(may, p.web)}
+        <canvas data-may="${esc(p.agent_id)}"></canvas>
         <div class="chuthich"><span><i style="background:#38bdf8"></i>CPU</span><span><i style="background:#a78bfa"></i>RAM</span>
           <span><i style="background:#ef4444"></i>Ngưỡng ${NGUONG_CPU}%</span></div>
         <div class="ghichu">${matSong ? "Mất tín hiệu — " : "Cập nhật "}${cachDay} giây trước</div>
@@ -147,7 +203,7 @@
     const ds = document.getElementById("dscanhbao");
     if (!canhBao.length) { ds.innerHTML = '<li class="trong">Chưa có cảnh báo nào</li>'; return; }
     ds.innerHTML = canhBao.map((cb, i) =>
-      `<li class="${cb.status} ${laMoi && i === 0 ? "moi" : ""}">${cb.message}<span class="gio">${gio(cb.ts)}</span></li>`
+      `<li class="${cb.status} ${laMoi && i === 0 ? "moi" : ""}">${esc(cb.message)}<span class="gio">${gio(cb.ts)}</span></li>`
     ).join("");
   }
 
@@ -164,7 +220,7 @@
     ws.onmessage = (suKien) => {
       const tin = JSON.parse(suKien.data);
       if (tin.type === "alert") themCanhBao(tin, !dangTaiLichSu);
-      else if (tin.type === "metrics") themSoLieu(tin);
+      else if (tin.type === "metrics") { themSoLieu(tin); veMay(); }
     };
     ws.onclose = () => {
       document.getElementById("trangthai").textContent = "🔴 Mất kết nối Hub — đang thử lại…";

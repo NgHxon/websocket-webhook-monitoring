@@ -2,11 +2,12 @@
 hub.py — Server trung tâm của hệ thống giám sát đa kênh.
 
 WebSocket endpoint:
-    /agent      nhận số liệu từ các agent
+    /agent      nhận số liệu tài nguyên và trạng thái dịch vụ Web từ các agent
     /dashboard  đẩy số liệu và cảnh báo tới dashboard
 
 Luật cảnh báo:
     - CPU > 80%, RAM > 90%, ổ đĩa > 90% trong 3 lần đo liên tiếp
+    - Dịch vụ Web Server ngừng phản hồi hoặc trả lỗi HTTP 5xx trong 3 lần đo liên tiếp
     - Mất kết nối: quá 15 giây không nhận được số liệu từ agent
     Cảnh báo chỉ được gửi khi trạng thái thay đổi (FIRING / RESOLVED).
 
@@ -92,7 +93,7 @@ async def gui_mot_kenh(ten, da_cau_hinh, ham_gui, noi_dung):
 def gui_canh_bao(noi_dung, agent_id, loai, trang_thai):
     """
     Gửi cảnh báo qua tất cả các kênh.
-      loai:       "cpu" | "ram" | "disk" | "offline"
+      loai:       "cpu" | "ram" | "disk" | "web" | "offline"
       trang_thai: "firing" | "resolved"
     """
     print(noi_dung)
@@ -111,7 +112,7 @@ def gui_canh_bao(noi_dung, agent_id, loai, trang_thai):
 
 
 def kiem_tra_nguong(msg):
-    """Đánh giá các luật ngưỡng; chỉ gửi cảnh báo khi trạng thái thay đổi."""
+    """Đánh giá các luật ngưỡng tài nguyên và trạng thái dịch vụ Web."""
     agent_id = msg.get("agent_id", "?")
     for o, ten, nguong in LUAT_NGUONG:
         if o not in msg:
@@ -129,6 +130,25 @@ def kiem_tra_nguong(msg):
             if khoa in dang_bao_dong:
                 dang_bao_dong.discard(khoa)
                 gui_canh_bao(f"✅ ĐÃ ỔN: máy {agent_id} {ten} về {gia_tri}%", agent_id, o, "resolved")
+
+    web = msg.get("web")
+    if isinstance(web, dict):
+        khoa_web = (agent_id, "web")
+        if not web.get("up"):
+            dem_vuot_nguong[khoa_web] = dem_vuot_nguong.get(khoa_web, 0) + 1
+            if dem_vuot_nguong[khoa_web] >= SO_LAN_LIEN_TIEP and khoa_web not in dang_bao_dong:
+                dang_bao_dong.add(khoa_web)
+                ma = web.get("code", 0)
+                ly_do = f"HTTP {ma}" if ma else "ngừng phản hồi"
+                gui_canh_bao(f"🔴 CẢNH BÁO: máy {agent_id} dịch vụ Web lỗi "
+                             f"({ly_do} trong {SO_LAN_LIEN_TIEP} lần kiểm tra liên tiếp)",
+                             agent_id, "web", "firing")
+        else:
+            dem_vuot_nguong[khoa_web] = 0
+            if khoa_web in dang_bao_dong:
+                dang_bao_dong.discard(khoa_web)
+                gui_canh_bao(f"✅ ĐÃ ỔN: máy {agent_id} dịch vụ Web hoạt động trở lại "
+                             f"(HTTP {web.get('code', 200)})", agent_id, "web", "resolved")
 
 
 def da_nhan_phieu(agent_id):
@@ -157,8 +177,20 @@ async def canh_gac_mat_ket_noi():
 def quen_may(agent_id):
     """Agent gửi bản tin "bye": ngừng theo dõi trạng thái kết nối của agent đó."""
     lan_cuoi_nhan.pop(agent_id, None)
-    dang_bao_dong.discard((agent_id, "offline"))
+    for loai in ("offline", "web", "cpu", "ram", "disk"):
+        dang_bao_dong.discard((agent_id, loai))
+        dem_vuot_nguong.pop((agent_id, loai), None)
     print(f"[{agent_id}] bye -> ngừng theo dõi kết nối")
+
+
+def mo_ta_web(web):
+    if not isinstance(web, dict):
+        return ""
+    if web.get("up"):
+        luot = f", {web['requests']} lượt" if "requests" in web else ""
+        return f"   | Web: UP (HTTP {web.get('code', 200)}, {web.get('latency_ms', '-')}ms{luot})"
+    ma = web.get("code", 0)
+    return f"   | Web: DOWN ({'HTTP ' + str(ma) if ma else 'ngừng phản hồi'})"
 
 
 # ================= WEBSOCKET =================
@@ -192,7 +224,8 @@ async def tiep_agent(ws):
             msg["nhan_luc"] = int(time.time())    # thời điểm theo đồng hồ Hub (tránh lệch giờ giữa các máy)
             da_nhan_phieu(agent_id)
             lich_su.setdefault(agent_id, deque(maxlen=60)).append(msg)
-            print(f"[{agent_id}] CPU {msg.get('cpu')}%   RAM {msg.get('ram')}%   Đĩa {msg.get('disk', '-')}%")
+            print(f"[{agent_id}] CPU {msg.get('cpu')}%   RAM {msg.get('ram')}%   "
+                  f"Đĩa {msg.get('disk', '-')}%{mo_ta_web(msg.get('web'))}")
             websockets.broadcast(dashboards, json.dumps(msg))
             kiem_tra_nguong(msg)
     except websockets.ConnectionClosed:
@@ -222,7 +255,7 @@ async def main():
     async with websockets.serve(handle, HOST, PORT):
         print(f"Hub đang chạy trên cổng {PORT} (endpoint: /agent, /dashboard)")
         print("Luật: " + ", ".join(f"{t} > {n}%" for _, t, n in LUAT_NGUONG)
-              + f" ({SO_LAN_LIEN_TIEP} lần liên tiếp); mất kết nối sau {MAT_KET_NOI_SAU}s")
+              + f" & dịch vụ Web ({SO_LAN_LIEN_TIEP} lần liên tiếp); mất kết nối sau {MAT_KET_NOI_SAU}s")
         await asyncio.Future()
     canh_gac.cancel()
 

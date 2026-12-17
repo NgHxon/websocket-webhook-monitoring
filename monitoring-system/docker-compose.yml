@@ -1,11 +1,12 @@
 # Hệ thống giám sát đa kênh
 #
-#   Khởi động:  docker compose up --build
-#   Dừng:       docker compose down
-#   Dashboard:  http://localhost:8080
+#   Khởi động:   docker compose up --build
+#   Dừng:        docker compose down
+#   Dashboard:   http://localhost:8080
+#   Web Server:  http://localhost:8000
 #
-# Agent chạy trực tiếp trên từng máy cần giám sát (python agent.py, trỏ HUB_URL tới máy chạy Hub).
-# Profile "demo" bật thêm một agent trong Docker (đo máy ảo Docker, chỉ dùng để thử nghiệm):
+# Agent chạy trực tiếp trên từng máy cần giám sát (python agent.py, mặc định đo cả máy và Web Server cổng 8000).
+# Profile "demo" bật thêm một agent trong Docker (chỉ dùng khi muốn chạy toàn bộ trong Docker):
 #   docker compose --profile demo up --build
 
 name: giam-sat-da-kenh
@@ -20,14 +21,22 @@ services:
         required: false
     restart: unless-stopped
 
+  web-server:
+    build: ./web-server
+    ports:
+      - "8000:8000"
+    restart: unless-stopped
+
   agent:
     build: ./agent
     profiles: ["demo"]
     environment:
-      HUB_URL: ws://hub:8765/agent   # gọi Hub qua tên service trong mạng nội bộ của Compose
-      AGENT_ID: agent-docker
+      HUB_URL: ws://hub:8765/agent         # gọi Hub qua tên service trong mạng nội bộ của Compose
+      WEB_URL: http://web-server:8000      # giám sát container web-server trong cùng mạng Docker
+      AGENT_ID: may-chu-web
     depends_on:
       - hub
+      - web-server
     restart: unless-stopped
 
   dashboard:

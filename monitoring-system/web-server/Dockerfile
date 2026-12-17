@@ -1,0 +1,9 @@
+FROM python:3.12-slim
+
+ENV PYTHONUNBUFFERED=1
+WORKDIR /app
+
+COPY web_server.py .
+
+EXPOSE 8000
+CMD ["python", "web_server.py"]
